@@ -1,5 +1,7 @@
 ## Unreleased
 
+## Release v0.1.0
+
 - `Paper`: an `Adapter` around a feed adapter. Market data passes through
   and keeps a book per listing; orders go through `venue::orders` and are
   filled by `matcher`.
