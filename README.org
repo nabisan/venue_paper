@@ -1,0 +1,26 @@
+#+OPTIONS: ^:nil
+
+venue_paper: A paper venue around a feed adapter.
+
+Paper wraps an adapter. Its market data passes through and keeps a book per
+listing; orders never reach it. They pass the order rules of a live adapter
+(venue::orders) and are filled by matcher against those books: limit and
+market orders, Gtc, Ioc, Fok, post-only, amend, cancel, cancel all.
+Config sets the queue model, the latency to the venue and the market-order
+band as a fraction of the reference price. Fees are maker and taker rates
+per side.
+
+The caller keeps the order memory:
+
+#+begin_src rust
+let mut store = Store::new(256, listings.len());
+let mut paper = Paper::new(feed, &mut store, &listings, config)?;
+#+end_src
+
+Architectures: x86_64, arm64.
+
+#+begin_src sh
+make check
+#+end_src
+
+MIT, see LICENSE.
