@@ -5,10 +5,11 @@ use matcher::Queue;
 use time_ns::{Span, Time};
 use venue::budget::Budget;
 use venue::{
-    Adapter, Address, Amend, Amount, Caps, Chan, ClientOrderId, Close, Command, Event, Flags,
-    Frame, InputRef, Instrument, InstrumentId, InstrumentKind, Kinds, Level, Link, Liquidity,
-    Margin, MarketEvent, Order, OrderEvent, OrderKind, Out, Px, Qty, Reject, Reply, Right, Sep,
-    SessionEvent, Side, Stream, SubKey, Symbol, Tif, TradeId, Ts, Value, VenueId, Why,
+    Adapter, Address, Amend, Amount, Basis, Caps, Chan, ClientOrderId, Close, Command, Event,
+    Flags, Frame, Gap, InputRef, Instrument, InstrumentId, InstrumentKind, Kinds, Level, Link,
+    Liquidity, Margin, MarketEvent, Order, OrderEvent, OrderKind, Out, Px, Qty, Reject, Reply,
+    Right, Sep, SessionEvent, Side, Stream, SubKey, Symbol, Then, Tif, TradeId, Ts, Value, VenueId,
+    Why,
 };
 use venue_paper::{Capped, Config, Fees, Listing, Paper, Rates, Store};
 
@@ -378,6 +379,28 @@ fn event(e: &Event, market: bool) -> Option<String> {
     Some(format!("t{} {text}", ms(ts.recv)))
 }
 
+fn basis(b: Basis) -> &'static str {
+    match b {
+        Basis::Last => "",
+        Basis::Mark => " on mark",
+        Basis::Index => " on index",
+    }
+}
+
+fn then(t: Then) -> String {
+    match t {
+        Then::Market => "then market".to_owned(),
+        Then::Within(d) => format!("then within {}", n(d)),
+    }
+}
+
+fn gap(g: Gap) -> String {
+    match g {
+        Gap::Amount(a) => n(a),
+        Gap::Fraction(f) => format!("{} %", n(f * 100)),
+    }
+}
+
 fn command(cmd: &Command) -> String {
     match cmd {
         Command::Submit(o) => format!(
@@ -389,8 +412,17 @@ fn command(cmd: &Command) -> String {
             match o.kind {
                 OrderKind::Limit(px) => format!("limit {}", n(px)),
                 OrderKind::Market => "market".to_owned(),
-                OrderKind::Stop { trigger, .. } => format!("stop {}", n(trigger)),
-                OrderKind::Trail { .. } => "trail".to_owned(),
+                OrderKind::Stop {
+                    trigger,
+                    on,
+                    then: t,
+                } => format!("stop {}{} {}", n(trigger), basis(on), then(t)),
+                OrderKind::Trail {
+                    gap: g,
+                    step,
+                    on,
+                    then: t,
+                } => format!("trail {} step {}{} {}", gap(g), n(step), basis(on), then(t)),
             },
             match o.tif {
                 Tif::Gtc => "gtc",
@@ -531,6 +563,13 @@ impl<'a> Desk<'a> {
 
     pub(crate) fn own(&self, coid: u64) {
         match self.paper.open(ClientOrderId(coid)) {
+            Some(o) if o.px.is_zero() => println!(
+                "  c{coid}: {} {} held, {}",
+                o.side,
+                n(o.qty),
+                o.trigger
+                    .map_or("no trigger".to_owned(), |t| format!("trigger {}", n(t)))
+            ),
             Some(o) => println!(
                 "  c{coid}: {} {} @ {}, filled {}, ahead {}",
                 o.side,
@@ -570,6 +609,37 @@ pub(crate) fn market(coid: u64, side: Side, qty: &str, s: &str, tif: Tif) -> Ord
     Order {
         kind: OrderKind::Market,
         tif,
+        ..limit(coid, side, qty, s, "0")
+    }
+}
+
+pub(crate) fn within(d: &str) -> Then {
+    Then::Within(Px::lit(d))
+}
+
+pub(crate) fn pct(f: &str) -> Gap {
+    Gap::Fraction(Px::lit(f))
+}
+
+pub(crate) fn stop(coid: u64, side: Side, qty: &str, s: &str, trigger: &str, then: Then) -> Order {
+    Order {
+        kind: OrderKind::Stop {
+            trigger: Px::lit(trigger),
+            on: Basis::Last,
+            then,
+        },
+        ..limit(coid, side, qty, s, "0")
+    }
+}
+
+pub(crate) fn trail(coid: u64, side: Side, qty: &str, s: &str, gap: Gap, then: Then) -> Order {
+    Order {
+        kind: OrderKind::Trail {
+            gap,
+            step: Px::ZERO,
+            on: Basis::Last,
+            then,
+        },
         ..limit(coid, side, qty, s, "0")
     }
 }

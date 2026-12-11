@@ -6,6 +6,8 @@ Paper wraps an adapter. Its market data passes through and keeps a book per
 listing; orders never reach it. They pass the order rules of a live adapter
 (venue::orders) and are filled by matcher against those books: limit and
 market orders, Gtc, Ioc, Fok, post-only, amend, cancel, cancel all.
+Stops and trailing stops are held until a trade from the feed reaches their
+trigger, then run as a limit or a market order.
 Config sets the queue model, the latency to the venue and the market-order
 band as a fraction of the reference price. Fees are maker and taker rates
 per side on the value of a fill, and a capped part per order.

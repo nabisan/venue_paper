@@ -45,7 +45,7 @@ pub(crate) fn setup() {
     println!("protection -0.01: {}", made(8, 2, &two, minus));
     expect!(
         r"
-        Caps { kinds: Kinds { market: true, ioc: true, fok: true, stop: false, trail: false }, flags: Flags { post_only: true, reduce_only: false }, amend: InPlace, address: ClientId, cancel_all: true, sep: Dash }
+        Caps { kinds: Kinds { market: true, ioc: true, fok: true, stop: true, trail: true }, flags: Flags { post_only: true, reduce_only: false }, amend: InPlace, address: ClientId, cancel_all: true, sep: Dash }
         [Chan(0)]
         None
         8 orders, 2 listings: ok

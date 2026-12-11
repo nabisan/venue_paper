@@ -13,9 +13,9 @@ use time_ns::{Span, Time};
 use venue::budget::Budget;
 use venue::orders::{Fact, Gate, Orders};
 use venue::{
-    Adapter, Address, Amend, Amount, Caps, Chan, ClientOrderId, Command, Event, ExecId, Fault,
-    Fill, Flags, Frame, Instrument, InstrumentId, Kinds, Link, MarketEvent, Order, OrderKind, Out,
-    Px, Qty, Reply, SessionEvent, Side, Text, Tif, Ts, VenueOrderId,
+    Adapter, Address, Amend, Amount, Basis, Caps, Chan, ClientOrderId, Command, Event, ExecId,
+    Fault, Fill, Flags, Frame, Instrument, InstrumentId, Kinds, Link, MarketEvent, Order,
+    OrderKind, Out, Px, Qty, Reply, SessionEvent, Side, Text, Then, Tif, Ts, VenueOrderId,
 };
 
 use crate::fees::Fees;
@@ -162,7 +162,19 @@ fn code(why: Why) -> i64 {
         Why::WouldTake => 7,
         Why::NoChange => 8,
         Why::Full => 9,
+        Why::Through => 10,
+        Why::BadGap => 11,
     }
+}
+
+fn offered(mut caps: Caps, kind: OrderKind) -> Caps {
+    let last = match kind {
+        OrderKind::Limit(_) | OrderKind::Market => true,
+        OrderKind::Stop { on, .. } | OrderKind::Trail { on, .. } => on == Basis::Last,
+    };
+    caps.kinds.stop &= last;
+    caps.kinds.trail &= last;
+    caps
 }
 
 fn text(buf: &mut String, prefix: char, n: u64) -> Text {
@@ -310,35 +322,60 @@ impl<'a, A: Adapter> Paper<'a, A> {
         self.settle(out);
     }
 
+    fn band(&self, i: usize, side: Side) -> Px {
+        let l = &self.listed[i];
+        let opposite = match side {
+            Side::Buy => Side::Sell,
+            Side::Sell => Side::Buy,
+        };
+        self.engine
+            .last(l.lane)
+            .or_else(|| self.books.get(slot(i)).best(opposite).map(|v| v.px))
+            .and_then(|r| r.mul::<9, 9>(self.protection, Rounding::Down))
+            .and_then(|b| b.round_to(l.instrument.tick, Rounding::Down))
+            .unwrap_or(Px::ZERO)
+    }
+
+    fn then(&self, i: usize, side: Side, then: Then) -> matcher::Then {
+        match then {
+            Then::Market => matcher::Then::Market {
+                band: self.band(i, side),
+            },
+            Then::Within(d) => matcher::Then::Within(d),
+        }
+    }
+
     fn submit(&mut self, now: Time, o: &Order) {
         let Some(i) = self.listing(&o.instrument) else {
             return;
         };
-        let l = &self.listed[i];
-        let book = self.books.get(slot(i));
         let kind = match o.kind {
             OrderKind::Limit(px) => Kind::Limit(px),
-            OrderKind::Market => {
-                let opposite = match o.side {
-                    Side::Buy => Side::Sell,
-                    Side::Sell => Side::Buy,
-                };
-                let band = self
-                    .engine
-                    .last(l.lane)
-                    .or_else(|| book.best(opposite).map(|v| v.px))
-                    .and_then(|r| r.mul::<9, 9>(self.protection, Rounding::Down))
-                    .and_then(|b| b.round_to(l.instrument.tick, Rounding::Down))
-                    .unwrap_or(Px::ZERO);
-                Kind::Market { band }
-            }
-            OrderKind::Stop { .. } | OrderKind::Trail { .. } => {
-                unreachable!("denied by the caps")
-            }
+            OrderKind::Market => Kind::Market {
+                band: self.band(i, o.side),
+            },
+            OrderKind::Stop {
+                trigger,
+                on: _,
+                then,
+            } => Kind::Stop {
+                trigger,
+                then: self.then(i, o.side, then),
+            },
+            OrderKind::Trail {
+                gap,
+                step,
+                on: _,
+                then,
+            } => Kind::Trail {
+                gap,
+                step,
+                then: self.then(i, o.side, then),
+            },
         };
         let ask = Ask {
             coid: o.coid,
-            lane: l.lane,
+            lane: self.listed[i].lane,
             side: o.side,
             qty: o.qty,
             kind,
@@ -349,6 +386,7 @@ impl<'a, A: Adapter> Paper<'a, A> {
             },
             post_only: o.post_only,
         };
+        let book = self.books.get(slot(i));
         self.engine.submit(now, &ask, book, &mut self.outs);
     }
 
@@ -419,6 +457,12 @@ impl<'a, A: Adapter> Paper<'a, A> {
                         venue_ts: None,
                     }
                 }
+                What::Triggered { trigger } => Fact::Triggered {
+                    coid: Some(coid),
+                    voi: None,
+                    trigger,
+                    venue_ts: None,
+                },
             };
             self.orders.apply(fact, o.at, out);
         }
@@ -475,8 +519,9 @@ impl<'a, A: Adapter> Paper<'a, A> {
                     let l = &mut self.listed[i];
                     l.traded = l.traded.checked_add(qty).unwrap_or(l.traded);
                     l.last = Some(px);
+                    let book = self.books.get(slot(i));
                     self.engine
-                        .trade(now, l.lane, px, qty, aggressor, &mut self.outs);
+                        .trade(now, l.lane, book, px, qty, aggressor, &mut self.outs);
                 }
                 Seen::Gap(i, ts) => self.clear(now, i, Reason::Gap, ts),
                 Seen::Ready => self.ready = true,
@@ -641,8 +686,8 @@ impl<A: Adapter> Adapter for Paper<'_, A> {
                 market: true,
                 ioc: true,
                 fok: true,
-                stop: false,
-                trail: false,
+                stop: true,
+                trail: true,
             },
             flags: Flags {
                 post_only: true,
@@ -669,7 +714,7 @@ impl<A: Adapter> Adapter for Paper<'_, A> {
                     .listing(&o.instrument)
                     .map(|i| &self.listed[i].instrument);
                 let mut gate = Gate {
-                    caps,
+                    caps: offered(caps, o.kind),
                     instrument,
                     ready,
                     budget: &mut self.budget,

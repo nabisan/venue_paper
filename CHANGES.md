@@ -1,5 +1,22 @@
 ## Unreleased
 
+## Release v0.3.0
+
+- Stops and trailing stops: `Kinds.stop` and `Kinds.trail` are true.
+  `OrderKind::Stop` and `OrderKind::Trail` are held by the engine and fire
+  on a trade from the feed; a book change alone fires nothing. A fired order
+  runs as a limit (`Then::Within`) or as a market order (`Then::Market`,
+  with the band of a market order taken when the stop arrives), under its
+  own Tif, and pays fees like any other order.
+- `OrderEvent::Triggered` when a held order fires, before its first fill.
+- A basis other than `Basis::Last` is refused with `Deny::Unsupported`.
+- Two new venue reject codes: 10 `through`, a trigger the last trade has
+  already reached, on submit or amend; 11 `bad gap`, a trail whose gap
+  leaves no trigger.
+- Amend of a held stop moves its trigger; a held trail takes a new quantity
+  only. `Paper::open` shows a held order with price 0 and its trigger.
+- Depend on matcher v0.2.0.
+
 ## Release v0.2.1
 
 - Depend on venue v0.4.0, matcher v0.1.1 and book v0.1.1. The caps say

@@ -58,8 +58,8 @@ checksum = "65cd87c9a6d60536580b316ad985726104730a5151c99845f2490428ef91240a"
 
 [[package]]
 name = "matcher"
-version = "0.1.1"
-source = "git+https://github.com/nabisan/matcher?tag=v0.1.1#9a5762783a73062be7dc65da15ef0169417080e3"
+version = "0.2.0"
+source = "git+https://github.com/nabisan/matcher?tag=v0.2.0#f97edc343728e74f57b968c4d3aa6d603c6b8126"
 dependencies = [
  "book",
  "time_ns",
@@ -113,7 +113,7 @@ dependencies = [
 
 [[package]]
 name = "venue_paper"
-version = "0.2.1"
+version = "0.3.0"
 dependencies = [
  "book",
  "expect_test",
