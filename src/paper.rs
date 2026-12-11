@@ -332,6 +332,9 @@ impl<'a, A: Adapter> Paper<'a, A> {
                     .unwrap_or(Px::ZERO);
                 Kind::Market { band }
             }
+            OrderKind::Stop { .. } | OrderKind::Trail { .. } => {
+                unreachable!("denied by the caps")
+            }
         };
         let ask = Ask {
             coid: o.coid,
@@ -638,6 +641,8 @@ impl<A: Adapter> Adapter for Paper<'_, A> {
                 market: true,
                 ioc: true,
                 fok: true,
+                stop: false,
+                trail: false,
             },
             flags: Flags {
                 post_only: true,

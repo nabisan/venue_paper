@@ -1,5 +1,11 @@
 ## Unreleased
 
+## Release v0.2.1
+
+- Depend on venue v0.4.0, matcher v0.1.1 and book v0.1.1. The caps say
+  `stop: false` and `trail: false`, so a stop or a trail is refused with
+  `Deny::Unsupported` until the engine holds them.
+
 ## Release v0.2.0
 
 - `Fees.order: Capped`: a part of the fee charged per order,

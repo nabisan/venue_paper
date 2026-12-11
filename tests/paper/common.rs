@@ -188,6 +188,8 @@ impl Adapter for Script {
                 market: false,
                 ioc: false,
                 fok: false,
+                stop: false,
+                trail: false,
             },
             flags: Flags {
                 post_only: false,
@@ -335,6 +337,9 @@ fn order(e: &OrderEvent) -> (Ts, String) {
             reason: r,
             ts,
         } => (*ts, format!("{coid} cancel rejected: {}", reason(r))),
+        OrderEvent::Triggered { coid, trigger, ts } => {
+            (*ts, format!("{coid} triggered at {}", n(trigger)))
+        }
     }
 }
 
@@ -384,6 +389,8 @@ fn command(cmd: &Command) -> String {
             match o.kind {
                 OrderKind::Limit(px) => format!("limit {}", n(px)),
                 OrderKind::Market => "market".to_owned(),
+                OrderKind::Stop { trigger, .. } => format!("stop {}", n(trigger)),
+                OrderKind::Trail { .. } => "trail".to_owned(),
             },
             match o.tif {
                 Tif::Gtc => "gtc",
