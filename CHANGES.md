@@ -1,5 +1,14 @@
 ## Unreleased
 
+## Release v0.2.0
+
+- `Fees.order: Capped`: a part of the fee charged per order,
+  `min(rate × value filled so far, cap)`. Each fill pays the growth of that
+  charge, so the fills of one order pay the cap once. A flat charge is a
+  large rate with the charge as the cap. `Fees` has a new field; build it
+  from `Fees::ZERO`.
+- `Error::Capped`: a negative rate or cap is refused at `Paper::new`.
+
 ## Release v0.1.0
 
 - `Paper`: an `Adapter` around a feed adapter. Market data passes through

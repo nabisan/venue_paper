@@ -10,7 +10,7 @@ use venue::{
     Margin, MarketEvent, Order, OrderEvent, OrderKind, Out, Px, Qty, Reject, Reply, Right, Sep,
     SessionEvent, Side, Stream, SubKey, Symbol, Tif, TradeId, Ts, Value, VenueId, Why,
 };
-use venue_paper::{Config, Fees, Listing, Paper, Rates, Store};
+use venue_paper::{Capped, Config, Fees, Listing, Paper, Rates, Store};
 
 const START: i64 = 1_800_000_000_000_000_000;
 
@@ -56,6 +56,7 @@ pub(crate) fn fees() -> Fees {
             buy: Amount::lit("0.001"),
             sell: Amount::lit("0.002"),
         },
+        order: Capped::ZERO,
     }
 }
 

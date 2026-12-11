@@ -8,9 +8,33 @@ pub struct Rates {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Capped {
+    pub rate: Amount,
+    pub cap: Amount,
+}
+
+impl Capped {
+    pub const ZERO: Capped = Capped {
+        rate: Amount::ZERO,
+        cap: Amount::ZERO,
+    };
+
+    pub fn is_zero(&self) -> bool {
+        self.rate.is_zero() || self.cap.is_zero()
+    }
+
+    pub fn charge(&self, value: Amount) -> Amount {
+        value
+            .mul::<9, 9>(self.rate, Rounding::Bankers)
+            .map_or(self.cap, |c| c.min(self.cap))
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Fees {
     pub maker: Rates,
     pub taker: Rates,
+    pub order: Capped,
 }
 
 impl Fees {
@@ -23,6 +47,7 @@ impl Fees {
             buy: Amount::ZERO,
             sell: Amount::ZERO,
         },
+        order: Capped::ZERO,
     };
 
     pub fn rate(&self, side: Side, liquidity: Liquidity) -> Amount {

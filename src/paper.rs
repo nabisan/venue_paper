@@ -1,4 +1,4 @@
-use std::collections::VecDeque;
+use std::collections::{BTreeMap, VecDeque};
 use std::error;
 use std::fmt::{self, Write as _};
 use std::mem;
@@ -45,6 +45,7 @@ pub enum Error {
     Lane(InstrumentId, LaneError),
     Latency,
     Protection,
+    Capped(InstrumentId),
 }
 
 impl fmt::Display for Error {
@@ -55,6 +56,7 @@ impl fmt::Display for Error {
             Error::Lane(id, e) => write!(f, "{id}: {e}"),
             Error::Latency => f.write_str("latency must not be negative"),
             Error::Protection => f.write_str("protection must not be negative"),
+            Error::Capped(id) => write!(f, "{id}: the capped part of a fee must not be negative"),
         }
     }
 }
@@ -68,6 +70,36 @@ struct Listed {
     lane: Lane,
     traded: Qty,
     last: Option<Px>,
+}
+
+#[derive(Clone, Copy, Debug)]
+struct Paid {
+    value: Amount,
+    charged: Amount,
+}
+
+fn capped(
+    paid: &mut BTreeMap<ClientOrderId, Paid>,
+    coid: ClientOrderId,
+    fees: &Fees,
+    value: Amount,
+    done: bool,
+) -> Option<Amount> {
+    if fees.order.is_zero() {
+        return Some(Amount::ZERO);
+    }
+    let before = paid.get(&coid).copied().unwrap_or(Paid {
+        value: Amount::ZERO,
+        charged: Amount::ZERO,
+    });
+    let value = before.value.checked_add(value)?;
+    let charged = fees.order.charge(value);
+    if done {
+        paid.remove(&coid);
+    } else {
+        paid.insert(coid, Paid { value, charged });
+    }
+    charged.checked_sub(before.charged)
 }
 
 #[derive(Debug, Default)]
@@ -101,6 +133,7 @@ pub struct Paper<'a, A> {
     protection: Amount,
     ready: bool,
     ring: VecDeque<(Time, Command)>,
+    paid: BTreeMap<ClientOrderId, Paid>,
     outs: Outs,
     diff: Diff,
     attrib: Attrib,
@@ -162,6 +195,9 @@ impl<'a, A: Adapter> Paper<'a, A> {
         let mut listed = Vec::with_capacity(listings.len());
         for l in listings {
             let id = l.instrument.id;
+            if l.fees.order.rate.is_negative() || l.fees.order.cap.is_negative() {
+                return Err(Error::Capped(id));
+            }
             let spec = Spec {
                 tick: l.instrument.tick,
                 depth: l.depth,
@@ -191,6 +227,7 @@ impl<'a, A: Adapter> Paper<'a, A> {
             protection: config.protection,
             ready: false,
             ring: VecDeque::new(),
+            paid: BTreeMap::new(),
             outs: Outs::default(),
             diff: Diff::default(),
             attrib: Attrib::default(),
@@ -332,9 +369,13 @@ impl<'a, A: Adapter> Paper<'a, A> {
                     venue_ts: None,
                 },
                 What::Filled {
-                    px, qty, liquidity, ..
+                    px,
+                    qty,
+                    leaves,
+                    liquidity,
                 } => {
-                    let Some(fill) = self.fill(&o, px, qty, liquidity, out) else {
+                    let done = leaves.is_zero();
+                    let Some(fill) = self.fill(&o, px, qty, liquidity, done, out) else {
                         continue;
                     };
                     Fact::Fill {
@@ -354,21 +395,27 @@ impl<'a, A: Adapter> Paper<'a, A> {
                     code: code(why),
                     text: why.to_string(),
                 },
-                What::Canceled => Fact::Canceled {
-                    coid: Some(coid),
-                    voi: None,
-                    venue_ts: None,
-                },
+                What::Canceled => {
+                    self.paid.remove(&coid);
+                    Fact::Canceled {
+                        coid: Some(coid),
+                        voi: None,
+                        venue_ts: None,
+                    }
+                }
                 What::CancelRejected(why) => Fact::CancelNack {
                     coid,
                     code: code(why),
                     text: why.to_string(),
                 },
-                What::Expired => Fact::Expired {
-                    coid: Some(coid),
-                    voi: None,
-                    venue_ts: None,
-                },
+                What::Expired => {
+                    self.paid.remove(&coid);
+                    Fact::Expired {
+                        coid: Some(coid),
+                        voi: None,
+                        venue_ts: None,
+                    }
+                }
             };
             self.orders.apply(fact, o.at, out);
         }
@@ -381,13 +428,21 @@ impl<'a, A: Adapter> Paper<'a, A> {
         px: Px,
         qty: Qty,
         liquidity: venue::Liquidity,
+        done: bool,
         out: &mut Out,
     ) -> Option<Fill> {
         let order = self.orders.get(o.coid)?.order;
         let l = &self.listed[self.listing(&order.instrument)?];
-        let fee = l
-            .fees
-            .fee(&l.instrument, order.side, liquidity, px, qty)
+        let rated = l.fees.fee(&l.instrument, order.side, liquidity, px, qty);
+        let flat = l
+            .instrument
+            .value
+            .value(qty, px)
+            .and_then(Amount::checked_abs)
+            .and_then(|value| capped(&mut self.paid, o.coid, &l.fees, value, done));
+        let fee = rated
+            .zip(flat)
+            .and_then(|(r, f)| r.checked_add(f))
             .unwrap_or_else(|| {
                 out.close_all(venue::Why::Fault(Fault::Protocol(
                     "paper: fee out of range",

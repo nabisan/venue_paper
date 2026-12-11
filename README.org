@@ -8,7 +8,7 @@ listing; orders never reach it. They pass the order rules of a live adapter
 market orders, Gtc, Ioc, Fok, post-only, amend, cancel, cancel all.
 Config sets the queue model, the latency to the venue and the market-order
 band as a fraction of the reference price. Fees are maker and taker rates
-per side.
+per side on the value of a fill, and a capped part per order.
 
 The caller keeps the order memory:
 
